@@ -124,6 +124,7 @@ use crate::config::Settings;
 use crate::gamepad::PadCaptureMailbox;
 use crate::hotkeys::HotkeysController;
 use crate::hotkeys::Registration;
+use crate::open_folder;
 use crate::tray::TrayAction;
 use crate::tray::TrayController;
 use crate::update::notes;
@@ -953,6 +954,8 @@ impl eframe::App for SettingsApp {
     /// full-screen capture with the applied settings + the shared mailbox,
     /// `About` opens the About child viewport if closed and RAISES it (Focus)
     /// if already open (task 2026-11-10_about-dialog),
+    /// `Open screenshots folder` opens the applied save path in the OS file
+    /// manager (task 2026-12-07_tray-open-screenshots),
     /// `Exit` requests a real shutdown (spec §4.5 — exit is tray-menu-only).
     /// While the process started hidden to the tray, every pass also re-sends
     /// `Visible(false)` to the ROOT to undo eframe's first-frame reveal (see
@@ -962,6 +965,20 @@ impl eframe::App for SettingsApp {
             for action in tray.poll() {
                 match action {
                     TrayAction::ShowSettings => self.show_from_tray(ctx),
+                    TrayAction::OpenScreenshotsFolder => {
+                        let path = PathBuf::from(&self.applied.general.save_path);
+                        match open_folder::open_screenshots_folder(&path) {
+                            Ok(()) => {
+                                tracing::info!(
+                                    "Tray: opened screenshots folder {}",
+                                    path.display()
+                                );
+                            }
+                            Err(err) => {
+                                tracing::error!("Tray: open screenshots folder failed: {err}");
+                            }
+                        }
+                    }
                     TrayAction::TakeScreenshot => {
                         capture::spawn_capture(
                             capture::CaptureCommand {

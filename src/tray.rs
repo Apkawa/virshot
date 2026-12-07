@@ -36,6 +36,10 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 pub(crate) enum TrayAction {
     /// Left click on the icon or the `Settings` menu item — show the window.
     ShowSettings,
+    /// `Open screenshots folder` menu item — opens the screenshots folder in
+    /// the OS file manager (task 2026-12-07_tray-open-screenshots; wired in
+    /// both `gui::SettingsApp::logic` and the no-GUI park loop).
+    OpenScreenshotsFolder,
     /// `Take screenshot` menu item — full-screen capture (spec §4.5).
     TakeScreenshot,
     /// `About` menu item — build-metadata window (spec §4.5, task
@@ -60,13 +64,18 @@ fn unavailable(message: String) -> Error {
 }
 
 /// Menu labels — spec §4.5 wording, resolved from the catalog (spec §2:
-/// `tray.take_screenshot` / `tray.settings` / `tray.exit` / `tray.about`).
+/// `tray.take_screenshot` / `tray.settings` / `tray.exit` / `tray.about` /
+/// `tray.open_screenshots_folder`).
 fn take_screenshot_label() -> String {
     rust_i18n::t!("tray.take_screenshot").into_owned()
 }
 
 fn settings_label() -> String {
     rust_i18n::t!("tray.settings").into_owned()
+}
+
+fn open_screenshots_folder_label() -> String {
+    rust_i18n::t!("tray.open_screenshots_folder").into_owned()
 }
 
 fn exit_label() -> String {
@@ -80,6 +89,7 @@ fn about_label() -> String {
 /// Internal menu item ids (mapped back onto actions in [`poll`]).
 const MENU_ID_TAKE_SCREENSHOT: &str = "virshot-take-screenshot";
 const MENU_ID_SETTINGS: &str = "virshot-settings";
+const MENU_ID_OPEN_SCREENSHOTS_FOLDER: &str = "virshot-open-screenshots-folder";
 const MENU_ID_EXIT: &str = "virshot-exit";
 const MENU_ID_ABOUT: &str = "virshot-about";
 
@@ -92,7 +102,9 @@ fn tooltip() -> String {
 /// The menu labels — the single seam that BOTH menu paths render
 /// ([`build_menu`] reads them and decides the order), so the startup menu and
 /// the post-Apply rebuild can never drift from each other or from the catalog
-/// (spec §2).
+/// (spec §2). The `Open screenshots folder` label (task
+/// 2026-12-07_tray-open-screenshots) is read by [`build_menu`] separately via
+/// [`open_screenshots_folder_label`]; this seam stays the four-label quartet.
 pub(crate) fn menu_labels() -> (String, String, String, String) {
     (
         take_screenshot_label(),
@@ -112,6 +124,7 @@ pub(crate) fn menu_labels() -> (String, String, String, String) {
 fn build_menu() -> Result<Menu, Error> {
     let menu = Menu::new();
     let (take, settings, exit, about) = menu_labels();
+    let open_screenshots_folder = open_screenshots_folder_label();
 
     menu.append(&MenuItem::with_id(
         MENU_ID_TAKE_SCREENSHOT,
@@ -124,6 +137,13 @@ fn build_menu() -> Result<Menu, Error> {
         .map_err(|err| unavailable(err.to_string()))?;
     menu.append(&MenuItem::with_id(MENU_ID_SETTINGS, settings, true, None))
         .map_err(|err| unavailable(err.to_string()))?;
+    menu.append(&MenuItem::with_id(
+        MENU_ID_OPEN_SCREENSHOTS_FOLDER,
+        open_screenshots_folder,
+        true,
+        None,
+    ))
+    .map_err(|err| unavailable(err.to_string()))?;
     menu.append(&MenuItem::with_id(MENU_ID_ABOUT, about, true, None))
         .map_err(|err| unavailable(err.to_string()))?;
     menu.append(&PredefinedMenuItem::separator())
@@ -162,6 +182,7 @@ pub(crate) fn action_for_menu_id(id: &MenuId) -> Option<TrayAction> {
     match id.0.as_str() {
         MENU_ID_TAKE_SCREENSHOT => Some(TrayAction::TakeScreenshot),
         MENU_ID_SETTINGS => Some(TrayAction::ShowSettings),
+        MENU_ID_OPEN_SCREENSHOTS_FOLDER => Some(TrayAction::OpenScreenshotsFolder),
         MENU_ID_EXIT => Some(TrayAction::Exit),
         MENU_ID_ABOUT => Some(TrayAction::About),
         _ => None,

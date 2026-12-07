@@ -610,6 +610,13 @@ tray.settings:
   es: Ajustes
   ja: 設定
   ko: 설정
+tray.open_screenshots_folder:
+  en: Open screenshots folder
+  ru: "Открыть папку со скриншотами"
+  zh-CN: 打开截图文件夹
+  es: Abrir la carpeta de capturas
+  ja: スクリーンショットフォルダを開く
+  ko: 스크린샷 폴더 열기
 tray.exit:
   en: Exit
   ru: "Выход"

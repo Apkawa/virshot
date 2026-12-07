@@ -111,6 +111,10 @@ fn tray_action_mapping_menu_ids_map_to_actions() {
         Some(TrayAction::ShowSettings)
     );
     assert_eq!(
+        action_for_menu_id(&MenuId(MENU_ID_OPEN_SCREENSHOTS_FOLDER.to_owned())),
+        Some(TrayAction::OpenScreenshotsFolder)
+    );
+    assert_eq!(
         action_for_menu_id(&MenuId(MENU_ID_EXIT.to_owned())),
         Some(TrayAction::Exit)
     );
@@ -134,6 +138,14 @@ fn menu_labels_match_spec_section_4_5() {
         "Take screenshot",
     );
     assert_en_catalog("tray.settings", &settings_label(), "Settings");
+    // Task 2026-12-07_tray-open-screenshots: the new item's label is bound
+    // separately in `build_menu` (not part of the `menu_labels()` quartet),
+    // but it renders through the same catalog seam.
+    assert_en_catalog(
+        "tray.open_screenshots_folder",
+        &open_screenshots_folder_label(),
+        "Open screenshots folder",
+    );
     assert_en_catalog("tray.exit", &exit_label(), "Exit");
     assert_en_catalog("tray.about", &about_label(), "About");
 }
@@ -166,7 +178,7 @@ fn tray_menu_rebuild_uses_current_locale_labels() {
     // auto-numbers predefined item ids (each separator gets a fresh id per
     // build — verified in the locked muda source, and `action_for_menu_id`
     // maps no such id), so the separators are compared by their slot
-    // positions (no label), and the mapped quartet by id + label + order.
+    // positions (no label), and the five mapped items by id + label + order.
     let first = build_menu().expect("fresh items must append");
     let second = build_menu().expect("fresh items must append");
     let texts = |menu: &Menu| -> Vec<String> {
@@ -185,18 +197,22 @@ fn tray_menu_rebuild_uses_current_locale_labels() {
         .iter()
         .filter_map(|kind| kind.as_menuitem().map(|item| item.id().clone()))
         .collect();
+    // The ordered id pin IS the item-order assertion: the new
+    // `Open screenshots folder` item sits after Settings and before About
+    // (task 2026-12-07_tray-open-screenshots), and no mapped id may drift.
     assert_eq!(
         ids,
         vec![
             MenuId(MENU_ID_TAKE_SCREENSHOT.to_owned()),
             MenuId(MENU_ID_SETTINGS.to_owned()),
+            MenuId(MENU_ID_OPEN_SCREENSHOTS_FOLDER.to_owned()),
             MenuId(MENU_ID_ABOUT.to_owned()),
             MenuId(MENU_ID_EXIT.to_owned()),
         ],
-        "mapped item ids must be stable across builds"
+        "mapped item ids must be stable across builds, in menu order"
     );
 
-    // The labeled items are exactly the catalog quartet in menu order — the
+    // The labeled items are exactly the catalog labels in menu order — the
     // same seam `refresh_menu` renders after a locale switch.
     let labels: Vec<String> = first
         .items()
@@ -204,10 +220,11 @@ fn tray_menu_rebuild_uses_current_locale_labels() {
         .filter_map(|kind| kind.as_menuitem().map(|item| item.text()))
         .collect();
     let (take, settings, exit, about) = menu_labels();
+    let open_screenshots_folder = open_screenshots_folder_label();
     assert_eq!(
         labels,
-        vec![take, settings, about, exit],
-        "menu order must be take screenshot → settings → about → exit"
+        vec![take, settings, open_screenshots_folder, about, exit],
+        "menu order must be take screenshot → settings → open screenshots folder → about → exit"
     );
 }
 
@@ -275,6 +292,42 @@ fn tray_menu_labels_render_in_each_locale() {
                 labels[3].to_owned(),
             ),
             "the tray menu must render the {locale} catalog labels under {locale}"
+        );
+    }
+}
+
+/// Task 2026-12-07_tray-open-screenshots: the `Open screenshots folder`
+/// label is NOT part of the `menu_labels()` quartet (that seam stays the
+/// four-label quartet by design) — [`build_menu`] binds it separately. So
+/// this test renders [`open_screenshots_folder_label`] directly (the same
+/// catalog seam the other locale tests use) and pins the catalog value in
+/// all six locales. Each locale is restored to `en` BEFORE its assertions so
+/// a failure never leaves it installed.
+#[test]
+fn tray_menu_open_screenshots_folder_label_renders_in_each_locale() {
+    let _guard = locale_guard();
+    let expected: [(&str, &str); 6] = [
+        ("en", "Open screenshots folder"),
+        ("ru", "Открыть папку со скриншотами"),
+        ("zh-CN", "打开截图文件夹"),
+        ("es", "Abrir la carpeta de capturas"),
+        ("ja", "スクリーンショットフォルダを開く"),
+        ("ko", "스크린샷 폴더 열기"),
+    ];
+
+    for (locale, label) in expected {
+        rust_i18n::set_locale(locale);
+        let rendered = open_screenshots_folder_label();
+        let from_catalog = rust_i18n::t!("tray.open_screenshots_folder").into_owned();
+        rust_i18n::set_locale("en");
+
+        assert_eq!(
+            rendered, from_catalog,
+            "the label must render through catalog key `tray.open_screenshots_folder` under {locale}"
+        );
+        assert_eq!(
+            rendered, label,
+            "the label must render the {locale} catalog value under {locale}"
         );
     }
 }

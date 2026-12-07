@@ -100,6 +100,7 @@ mod gui;
 mod hotkeys;
 mod instance;
 mod logging;
+mod open_folder;
 mod template;
 mod tray;
 mod update;
@@ -808,6 +809,24 @@ fn park_without_gui(
                     }
                     tray::TrayAction::ShowSettings => {
                         tracing::warn!("Tray: Settings requested, but the GUI is unavailable");
+                    }
+                    tray::TrayAction::OpenScreenshotsFolder => {
+                        // Same wiring as `gui::SettingsApp::logic` (task
+                        // 2026-12-07_tray-open-screenshots): open the save
+                        // path in the OS file manager; failures log and the
+                        // loop keeps running.
+                        let path = PathBuf::from(&settings.general.save_path);
+                        match open_folder::open_screenshots_folder(&path) {
+                            Ok(()) => {
+                                tracing::info!(
+                                    "Tray: opened screenshots folder {}",
+                                    path.display()
+                                );
+                            }
+                            Err(err) => {
+                                tracing::error!("Tray: open screenshots folder failed: {err}");
+                            }
+                        }
                     }
                     tray::TrayAction::About => {
                         tracing::warn!("Tray: About requested, but the GUI is unavailable");
