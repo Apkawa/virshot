@@ -97,6 +97,26 @@ fn synthetic_image(width: u32, height: u32) -> RgbaImage {
     })
 }
 
+/// Deterministic pseudo-random detail image (LCG fill): unlike the smooth
+/// `synthetic_image` pattern, lossy codecs visibly alter these pixels, so
+/// `decoded != original` is a reliable lossy signal while lossless codecs
+/// keep them byte-exact.
+fn detailed_image(width: u32, height: u32) -> RgbaImage {
+    let mut state = 0x2545_F491_4F6C_DD1Du64;
+    RgbaImage::from_fn(width, height, |_, _| {
+        // LCG: state = state * 6364136223846793005 + 1442695040888963407.
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        image::Rgba([
+            (state >> 24) as u8,
+            (state >> 40) as u8,
+            (state >> 56) as u8,
+            255,
+        ])
+    })
+}
+
 fn general_with(format: Format, jpeg_quality: u8, webp_quality: u8) -> General {
     General {
         format,
@@ -148,10 +168,42 @@ fn encode_image_jpeg_quality_low_yields_smaller_file_than_high() {
     );
 }
 
+/// New WebP contract: `webp_quality < 100` encodes lossy VP8, so the decoded
+/// pixels must differ from the source on a detailed (noise-like) image while
+/// dimensions survive. Decoding goes through `image::load_from_memory`
+/// (image 0.25.10 / image-webp 0.2.5), which supports VP8 lossy decoding.
 #[test]
-fn encode_image_webp_roundtrip_decodes_valid_file() {
-    let image = synthetic_image(4, 4);
+fn encode_image_webp_quality_50_yields_decodable_lossy_image() {
+    let image = detailed_image(64, 64);
     let bytes = encode_image(&image, &general_with(Format::Webp, 90, 50))
+        .expect("webp encoding must succeed");
+    assert_eq!(
+        guess_format(&bytes).expect("webp magic must be recognized"),
+        ImageFormat::WebP
+    );
+    let decoded = load_from_memory(&bytes)
+        .expect("lossy webp (VP8) must decode")
+        .to_rgba8();
+    assert_eq!(
+        decoded.dimensions(),
+        (64, 64),
+        "lossy decode must keep dimensions"
+    );
+    // Plain `!=` rather than `assert_ne!`: the latter would dump both 16 KB
+    // pixel buffers into the failure message.
+    assert!(
+        decoded.as_raw() != image.as_raw(),
+        "webp_quality = 50 must encode lossy (VP8): decoded pixels must differ"
+    );
+}
+
+/// The other half of the contract: `webp_quality == 100` encodes lossless
+/// VP8L, so the decoded pixels are byte-identical to the source. This pins
+/// the lossless mode and passes with the current always-lossless encoder.
+#[test]
+fn encode_image_webp_quality_100_roundtrips_losslessly() {
+    let image = detailed_image(64, 64);
+    let bytes = encode_image(&image, &general_with(Format::Webp, 90, 100))
         .expect("webp encoding must succeed");
     assert_eq!(
         guess_format(&bytes).expect("webp magic must be recognized"),
@@ -160,9 +212,29 @@ fn encode_image_webp_roundtrip_decodes_valid_file() {
     let decoded = load_from_memory(&bytes)
         .expect("webp must decode")
         .to_rgba8();
-    // image 0.25 ships image-webp with VP8L lossless only: pixels are exact,
-    // `webp_quality` cannot affect the output yet (see `encode_image`).
-    assert_eq!(decoded, image, "webp (VP8L) is lossless");
+    assert_eq!(
+        decoded, image,
+        "webp_quality = 100 must encode lossless (VP8L): pixels are exact"
+    );
+}
+
+/// The size side of the contract: lossy VP8 at `webp_quality = 50` must yield a
+/// strictly smaller file than lossless VP8L at `webp_quality = 100` for the
+/// same source. The current encoder always emits lossless WebP, so both sizes
+/// are equal today — this test is RED until `webp_quality` reaches the encoder.
+#[test]
+fn encode_image_webp_lossy_smaller_than_lossless() {
+    let image = detailed_image(64, 64);
+    let lossy = encode_image(&image, &general_with(Format::Webp, 90, 50))
+        .expect("webp encoding at quality 50 must succeed");
+    let lossless = encode_image(&image, &general_with(Format::Webp, 90, 100))
+        .expect("webp encoding at quality 100 must succeed");
+    assert!(
+        lossy.len() < lossless.len(),
+        "webp_quality 50 (lossy VP8) must produce a smaller file than quality 100 (lossless VP8L), got {} vs {} bytes",
+        lossy.len(),
+        lossless.len()
+    );
 }
 
 // ---------- foreground selection (pure probe logic) ----------

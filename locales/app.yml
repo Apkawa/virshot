@@ -158,12 +158,12 @@ general.jpeg_quality_label:
   ja: JPEG 品質
   ko: JPEG 품질
 general.webp_quality_label:
-  en: "WebP quality (WebP is lossless in MVP — quality not applied yet)"
-  ru: "Качество WebP (WebP в MVP без потерь — качество пока не применяется)"
-  zh-CN: "WebP 质量（WebP 在 MVP 中为无损 — 质量尚未应用）"
-  es: "Calidad WebP (WebP es sin pérdidas en el MVP — la calidad aún no se aplica)"
-  ja: "WebP 品質 (WebP は MVP で可逆 — 品質はまだ適用されていません)"
-  ko: "WebP 품질 (MVP에서 WebP는 무손실 — 품질은 아직 적용되지 않음)"
+  en: "WebP quality (100 is lossless; lower values are lossy)"
+  ru: "Качество WebP (100 — без потерь; ниже 100 — с потерями)"
+  zh-CN: "WebP 质量（100 为无损；低于 100 为有损）"
+  es: "Calidad WebP (100 — sin pérdidas; por debajo — con pérdidas)"
+  ja: "WebP 品質 (100 は可逆; 100 未満は非可逆)"
+  ko: "WebP 품질 (100은 무손실; 100 미만은 유손실)"
 general.template_title_default:
   en: fullscreen
   ru: "полноэкранный"

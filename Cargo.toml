@@ -16,6 +16,7 @@ exclude = [ "hidpad-poc"]
 [dependencies]
 xcap = { version = "0.9.8", features = ["wgc"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image-webp = "0.2.5"
 chrono = "0.4.45"
 thiserror = "2"
 # Feature-trimmed for the < 12 MB exe budget (spec §5): eframe defaults pull

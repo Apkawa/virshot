@@ -61,7 +61,7 @@ fn catalog_en_entries_resolve_to_original_english_text() {
     assert_eq!(rust_i18n::t!("general.jpeg_quality_label"), "JPEG quality");
     assert_eq!(
         rust_i18n::t!("general.webp_quality_label"),
-        "WebP quality (WebP is lossless in MVP — quality not applied yet)"
+        "WebP quality (100 is lossless; lower values are lossy)"
     );
 
     // `%t` default title for a full-screen target (`template::FULLSCREEN_LITERAL`).

@@ -42,7 +42,6 @@ use image::ImageEncoder;
 use image::RgbaImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::codecs::webp::WebPEncoder;
 use overlay::Corner;
 use std::path::Path;
 use std::path::PathBuf;
@@ -601,11 +600,9 @@ fn save_image(image: &RgbaImage, general: &General, path: &Path) -> Result<(), E
 }
 
 /// Encode to an in-memory buffer in the configured format: png lossless,
-/// jpg lossy with `jpeg_quality`, webp lossless — `image` 0.25 ships
-/// image-webp with VP8L lossless only, so `webp_quality` cannot affect the
-/// output yet; lossy WebP needs libwebp or the `wp` crate, a new dependency
-/// pending user approval (spec §4.2 lossy webp deferred, format still saves
-/// as `.webp`). jpeg carries no alpha, so the alpha channel is dropped and
+/// jpg lossy with `jpeg_quality`, webp honors `webp_quality` — values < 100
+/// encode lossy VP8 at that quality (config default 90), 100 encodes
+/// lossless VP8L. jpeg carries no alpha, so the alpha channel is dropped and
 /// RGB8 is encoded (the jpeg encoder rejects `Rgba8`).
 fn encode_image(image: &RgbaImage, general: &General) -> Result<Vec<u8>, image::ImageError> {
     let mut buf = Vec::new();
@@ -623,12 +620,25 @@ fn encode_image(image: &RgbaImage, general: &General) -> Result<Vec<u8>, image::
             height,
             ExtendedColorType::Rgb8,
         )?,
-        Format::Webp => WebPEncoder::new_lossless(&mut buf).write_image(
-            image.as_raw(),
-            width,
-            height,
-            ExtendedColorType::Rgba8,
-        )?,
+        Format::Webp => {
+            let quality = general.webp_quality;
+            let mut encoder = image_webp::WebPEncoder::new(&mut buf);
+            let mut params = image_webp::EncoderParams::default();
+            params.use_lossy = quality < 100;
+            params.lossy_quality = quality;
+            encoder.set_params(params);
+            encoder
+                .encode(image.as_raw(), width, height, image_webp::ColorType::Rgba8)
+                .map_err(|err| match err {
+                    image_webp::EncodingError::IoError(io_err) => {
+                        image::ImageError::IoError(io_err)
+                    }
+                    other => image::ImageError::Encoding(image::error::EncodingError::new(
+                        image::ImageFormat::WebP.into(),
+                        other,
+                    )),
+                })?;
+        }
     }
     Ok(buf)
 }
