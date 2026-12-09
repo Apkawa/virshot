@@ -113,6 +113,7 @@ use super::binding;
 use super::chrome;
 use super::general;
 use super::icons;
+use super::topology::TopologyWatch;
 use super::update;
 use super::window::INITIAL_WINDOW_HEIGHT;
 use super::window::INITIAL_WINDOW_WIDTH;
@@ -134,6 +135,13 @@ use crate::update::notes;
 /// window is hidden. 500 ms of logic-only ticks keeps idle CPU far under the
 /// §5 budget.
 const TRAY_POLL_TICK: Duration = Duration::from_millis(500);
+
+/// Monitor-topology poll cadence (task 2026-12-08_overlay-monitor-hotplug,
+/// spec §Approach): winit 0.30 emits no monitor-topology events, so the only
+/// mechanism is a throttled re-enumeration in `logic` — ~1 Hz keeps the
+/// hot-plug recovery delay around a second while the enumeration cost stays
+/// far under the §5 budget (one `available_monitors` pass per second).
+const TOPOLOGY_POLL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Repaint cadence for the app's static-content CHILD viewports — About and
 /// the update dialog (task 2026-11-13_gpu-repaint-throttle, Stage 3). Their
@@ -498,15 +506,23 @@ pub(crate) struct SettingsApp {
     /// Toast timer thread (spec §4.3): owns chip lifetimes — latest wins,
     /// fade-out at the end, errors held longer. Declared BEFORE `overlay_host`
     /// so its `Drop` (Quit + join, hiding chips) runs while the host backend
-    /// is still alive. Read by nothing: this field is the owner, and ownership
-    /// is the whole reason it exists.
-    #[allow(dead_code)] // Owned for its lifetime only; the service is driven
-    // through the handle the triggers hold, and it shuts down on drop.
+    /// is still alive. Otherwise driven through the handle the triggers hold;
+    /// `logic` reads it for the monitor-hotplug refresh
+    /// (`ToastService::handle` → `set_monitors`, task
+    /// 2026-12-08_overlay-monitor-hotplug).
     toast_service: ToastService,
     /// Toast viewport backend (crates/overlay host loop): chips are child egui
     /// viewports spawned, painted, and faded here; `logic` drives it every
-    /// pass (spec §4.3).
+    /// pass (spec §4.3). Its monitor cache is refreshed on topology change
+    /// (see `topology_watch` below).
     overlay_host: OverlayHost,
+    /// Monitor-topology watch (task 2026-12-08_overlay-monitor-hotplug, spec
+    /// §Approach): the cached monitor list plus the throttle clock. Seeded by
+    /// [`SettingsApp::seed_topology_watch`] from `gui::run` with the SAME
+    /// startup list the host got; `logic` re-enumerates when due and pushes a
+    /// changed non-empty list to BOTH `overlay_host` and the toast service
+    /// (`ToastHandle::set_monitors`).
+    topology_watch: TopologyWatch,
     /// Latest-only toast-handle slot shared with the hotkey listener and the
     /// pad pump (`main` created it); `run`'s create closure fills it, so
     /// triggers can attach a chip to their capture (spec §4.3 hand-off).
@@ -747,6 +763,11 @@ impl SettingsApp {
             settings_mailbox,
             toast_service,
             overlay_host,
+            // Empty until `gui::run` seeds it with the startup enumeration via
+            // [`SettingsApp::seed_topology_watch`] — `new`'s parameter list is
+            // pinned by the sibling tests, and no logic pass runs between
+            // construction and the seed (same closure, back to back).
+            topology_watch: TopologyWatch::new(Vec::new(), TOPOLOGY_POLL_INTERVAL),
             handoff,
             tray,
             warning_icon: None,
@@ -783,6 +804,21 @@ impl SettingsApp {
             notes: None,
             update_notes_cache: Arc::new(Mutex::new(egui_commonmark::CommonMarkCache::default())),
         }
+    }
+
+    /// Seed the monitor-topology watch with the startup enumeration (task
+    /// 2026-12-08_overlay-monitor-hotplug): `gui::run`'s create closure calls
+    /// this right after [`SettingsApp::new`] with the SAME
+    /// `host_monitor_rects` result the host and the toast service got, so the
+    /// watch's first cache entry equals the lists downstream already hold and
+    /// the first poll fires one [`TOPOLOGY_POLL_INTERVAL`] after startup.
+    /// `new` cannot take the list as a parameter — the sibling tests
+    /// (`app.tests.rs::test_app`) construct the app without a display and
+    /// their call site is pinned — so the seed is an explicit step; the empty
+    /// cache `new` leaves lives only inside that closure, no logic pass runs
+    /// in between.
+    pub(crate) fn seed_topology_watch(&mut self, monitors: Vec<::overlay::MonitorRect>) {
+        self.topology_watch = TopologyWatch::new(monitors, TOPOLOGY_POLL_INTERVAL);
     }
 
     /// Apply: save `config.toml` and re-register hotkeys live (spec §4.4).
@@ -960,7 +996,7 @@ impl eframe::App for SettingsApp {
     /// While the process started hidden to the tray, every pass also re-sends
     /// `Visible(false)` to the ROOT to undo eframe's first-frame reveal (see
     /// [`SettingsApp::startup_hidden`]).
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(tray) = &self.tray {
             for action in tray.poll() {
                 match action {
@@ -1639,6 +1675,39 @@ impl eframe::App for SettingsApp {
             && let Some(press) = controller.take_probe_press()
         {
             self.commit_probe_press(press);
+        }
+
+        // Monitor hot-plug (task 2026-12-08_overlay-monitor-hotplug, spec
+        // §Approach): winit 0.30 emits no topology events, so the ONLY
+        // mechanism is this throttled re-enumeration (~1 Hz, sharing the pass
+        // clock above). When due, enumerate through the SAME pipeline the
+        // startup used (`overlay::monitors::from_winit_window` → `rects`,
+        // primary first) and push a CHANGED non-empty list to BOTH consumers —
+        // the overlay host cache and the toast service placement list — so the
+        // next toast places on a reconnected monitor. The empty-list guard
+        // lives in [`super::topology::TopologyWatch::observe`]: a transient
+        // mid-reconnect enumeration never wipes the last known list. The
+        // window reference passes straight through — no winit type is named
+        // in this crate (`virshot` has no winit dependency).
+        if self.topology_watch.due(now)
+            && let Some(window) = frame.winit_window()
+        {
+            let entries = ::overlay::monitors::from_winit_window(window);
+            let fresh = ::overlay::monitors::rects(&entries);
+            let old_count = self.overlay_host.monitors().len();
+            if let Some(new_list) = self.topology_watch.observe(now, fresh) {
+                tracing::info!(
+                    "Monitor topology changed: {old_count} -> {} monitor(s); \
+                     refreshing overlay host and toast service monitor lists",
+                    new_list.len()
+                );
+                // One clone, two owned consumers: both `set_monitors` take
+                // `Vec<MonitorRect>` by value (host cache + toast FIFO inbox).
+                self.overlay_host.set_monitors(new_list.clone());
+                if let Err(err) = self.toast_service.handle().set_monitors(new_list) {
+                    tracing::warn!("Monitor topology refresh: toast service update failed: {err}");
+                }
+            }
         }
 
         // Toast chips (spec §4.3): the crate owns the chip lifetimes

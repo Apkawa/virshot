@@ -112,6 +112,7 @@ mod general;
 mod hotkeys;
 mod icons;
 pub(crate) mod overlay;
+mod topology;
 mod update;
 mod window;
 

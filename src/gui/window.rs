@@ -252,8 +252,16 @@ pub(crate) fn run(
             // lines): chips are rare — one per shot success/fail — so the
             // Windows rig gets placement evidence for free.
             host.set_debug(true);
-            let service =
-                ToastService::spawn(Arc::new(host.handle()), monitors, Some(cc.egui_ctx.clone()));
+            // The toast service takes a clone: the ORIGINAL seeds the topology
+            // watch below via `seed_topology_watch` (task
+            // 2026-12-08_overlay-monitor-hotplug) — three owned consumers
+            // (host, toast thread, watch), so two clones plus the original is
+            // the minimum.
+            let service = ToastService::spawn(
+                Arc::new(host.handle()),
+                monitors.clone(),
+                Some(cc.egui_ctx.clone()),
+            );
             capture::attach_handoff(&handoff, service.handle());
             tracing::info!(
                 "Toast service started on {} monitor(s)",
@@ -293,6 +301,13 @@ pub(crate) fn run(
                 // it has painted, and only when this run created the default config.
                 open_settings_on_start,
             );
+            // Seed the monitor-topology watch with the SAME startup
+            // enumeration the host and the toast service got above (task
+            // 2026-12-08_overlay-monitor-hotplug): the watch's first cache
+            // entry equals the downstream lists, so only a real change
+            // triggers a refresh. Back-to-back with construction — no logic
+            // pass runs on the empty cache `new` leaves.
+            app.seed_topology_watch(monitors);
             app.warning_icon = warning_icon_texture(&cc.egui_ctx).map(Arc::new);
             // Bind-probe wake (Stage 14): the listener thread records a probe
             // press on its own thread, so this context is what makes the logic

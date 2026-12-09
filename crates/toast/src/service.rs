@@ -38,6 +38,10 @@ enum ToastCommand {
     Show(Toast),
     /// Hide the current toast immediately; a no-op when nothing is live.
     Dismiss,
+    /// Replace the monitor list used for every future placement (whole-list
+    /// replacement). A toast already live is not re-placed; the next `Show`
+    /// resolves against the fresh list.
+    SetMonitors(Vec<MonitorRect>),
     /// Hide everything and exit the thread.
     Quit,
 }
@@ -70,6 +74,16 @@ impl ToastHandle {
     /// dismissing means "hide the current toast".
     pub fn dismiss(&self) -> Result<(), ToastError> {
         self.send(ToastCommand::Dismiss)
+    }
+
+    /// Replace the monitor list used for every future placement — whole-list
+    /// replacement (monitor hot-plug), no identity matching. Like every other
+    /// handle call it only enqueues: the update is processed by the timer
+    /// thread before the next `show`, in FIFO order. A toast already live is
+    /// not re-placed. Returns `ToastError::ChannelClosed` when the service
+    /// is gone.
+    pub fn set_monitors(&self, monitors: Vec<MonitorRect>) -> Result<(), ToastError> {
+        self.send(ToastCommand::SetMonitors(monitors))
     }
 
     /// Push a command; the lock is held for the send only.
@@ -175,7 +189,7 @@ fn now(anchor: Instant) -> f64 {
 
 fn timer_thread(
     sink: Arc<dyn ToastSink>,
-    monitors: Vec<MonitorRect>,
+    mut monitors: Vec<MonitorRect>,
     wake: Option<egui::Context>,
     inbox: mpsc::Receiver<ToastCommand>,
 ) {
@@ -197,6 +211,11 @@ fn timer_thread(
             Wake::Command(ToastCommand::Dismiss) => {
                 hide_all(&sink, current.take());
                 request_wake(&wake);
+            }
+            Wake::Command(ToastCommand::SetMonitors(new_monitors)) => {
+                // Whole-list replacement; the next `Show` places from it. No
+                // window is touched, so no repaint wake is needed.
+                monitors = new_monitors;
             }
             Wake::Tick => {
                 let Some(live) = current.as_mut() else {
@@ -695,5 +714,69 @@ mod tests {
             2,
             "the toast thread hides its windows before it exits"
         );
+    }
+
+    // ---------- monitor hot-plug ----------
+    //
+    // `set_monitors` and `show` travel the same FIFO inbox, so the timer
+    // thread always processes the update before the next show — no sleeps.
+
+    #[test]
+    fn set_monitors_replaces_list_for_subsequent_show() {
+        let harness = Harness::new();
+        let mut only_a = monitors();
+        only_a.truncate(1);
+        let service = harness.service(only_a);
+        let handle = service.handle();
+        assert!(handle.set_monitors(monitors()).is_ok());
+        handle.show(toast(ToastColor::Success, 0)).unwrap();
+        harness.await_count("spawn", 2);
+
+        let spawns = harness.spawns();
+        assert_eq!(spawns.len(), 2, "the updated list has two monitors");
+        // Bottom-right anchor on EACH monitor of the NEW list: A (0..1920)
+        // and B (1920..3200).
+        assert_eq!(spawns[0].rect.x, 1920.0 - spawns[0].rect.w - 30.0);
+        assert_eq!(spawns[1].rect.x, 1920.0 + 1280.0 - spawns[1].rect.w - 30.0);
+    }
+
+    #[test]
+    fn set_monitors_removed_monitor_gets_no_chip() {
+        let harness = Harness::new();
+        let service = harness.service(monitors());
+        let handle = service.handle();
+        let mut only_a = monitors();
+        only_a.truncate(1);
+        assert!(handle.set_monitors(only_a).is_ok());
+        // A short duration gives a terminal observable: by the time the fade
+        // hides the chip, every spawn of this toast is already recorded, so
+        // the count below is final without a sleep.
+        handle.show(toast(ToastColor::Success, 40)).unwrap();
+        harness.await_count("hide", 1);
+
+        let spawns = harness.spawns();
+        assert_eq!(spawns.len(), 1, "the removed monitor gets no chip");
+        assert_eq!(spawns[0].rect.x, 1920.0 - spawns[0].rect.w - 30.0);
+    }
+
+    #[test]
+    fn set_monitors_index_sel_re_resolves_against_new_list() {
+        let harness = Harness::new();
+        let service = harness.service(monitors());
+        let handle = service.handle();
+        // Swap the order: index 1 is now monitor A (0..1920), not B.
+        let swapped = vec![monitors()[1], monitors()[0]];
+        assert!(handle.set_monitors(swapped).is_ok());
+        let mut target = toast(ToastColor::Success, 0);
+        target.monitor = MonitorSel::Index(1);
+        handle.show(target).unwrap();
+        harness.await_count("spawn", 1);
+
+        let spawns = harness.spawns();
+        assert_eq!(spawns.len(), 1, "Index(1) selects exactly one monitor");
+        // Resolved against the FRESH list: the chip anchors bottom-right on
+        // A (x inside 0..1920), not on B (x >= 1920).
+        assert_eq!(spawns[0].rect.x, 1920.0 - spawns[0].rect.w - 30.0);
+        assert!(spawns[0].rect.x < 1920.0);
     }
 }
