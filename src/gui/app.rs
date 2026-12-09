@@ -32,12 +32,13 @@
 //!   as a safety net (see [`SettingsApp::startup_hidden`]). What the first-run
 //!   reveal and a tray show drive is the visibility of the settings CHILD
 //!   viewport, never of the ROOT.
-//! - Exit is the tray menu or the bottom OK/Cancel buttons (eframe 0.37 has
+//! - Exit is the tray menu or the bottom OK button (eframe 0.37 has
 //!   NO `App::should_exit` — verified in the locked source): tray `Exit` sets
-//!   `exit_requested`, OK/Cancel set `close_for_exit` and send
+//!   `exit_requested`, OK sets `close_for_exit` and sends
 //!   `ViewportCommand::Close`; the pass that sees `close_requested()` decides
 //!   through `close_decision` — an exit does NOT cancel, eframe shuts down,
-//!   `run_native` returns, the process exits 0. X-close still hides only.
+//!   `run_native` returns, the process exits 0. Cancel hides the settings
+//!   child to the tray like the X button; the process stays resident.
 //! - Settings window = CHILD viewport (task 2026-11-15_settings-first-start-only,
 //!   spec v3 §4.5): the ROOT window is never shown — it exists only to own the
 //!   GL context and drive the loop — and the settings UI is painted by the
@@ -255,7 +256,8 @@ pub(crate) enum SettingsAction {
     /// «OK» (§4.4): the same apply, then a real exit of the PROCESS (the ROOT
     /// viewport closes — the child window alone never shuts the loop down).
     Ok,
-    /// «Cancel» (§4.4): discard the draft, end any capture, exit like OK.
+    /// «Cancel» (§4.4): discard the draft, end any capture, hide the settings
+    /// window to the tray like the X button — the process stays resident.
     Cancel,
     /// General-tab Browse (spec §4.4): the blocking folder picker runs in
     /// `logic`, not inside a paint pass.
@@ -541,10 +543,10 @@ pub(crate) struct SettingsApp {
     /// Set by the tray `Exit` action only (spec §4.5): the next close request
     /// is not cancelled, so eframe shuts down.
     exit_requested: bool,
-    /// Set by the OK/Cancel buttons only (spec §4.4): those are explicit
-    /// decisions, so their close request exits instead of hiding to the tray.
-    /// The plain X button leaves it `false` and keeps the hide-to-tray
-    /// behaviour (§4.5).
+    /// Set by the OK button only (spec §4.4): an explicit decision, so its
+    /// close request exits instead of hiding to the tray. Cancel and the
+    /// plain X button leave it `false` and keep the hide-to-tray behaviour
+    /// (§4.4, §4.5).
     close_for_exit: bool,
     /// First-start hidden to the tray (task 2026-11-15_settings-first-start-only):
     /// set when the process started with the window hidden (`gui::run` received
@@ -906,14 +908,26 @@ impl SettingsApp {
         }
     }
 
-    /// Close the window for real (spec §4.4): OK and Cancel are explicit
-    /// decisions, not a hide-to-tray. The flag is what `logic` reads — the
-    /// close request lands on the next pass, and with it set the request is
-    /// not cancelled, so eframe shuts down (the same exit path as the tray
-    /// `Exit`, §4.5).
+    /// Close the window for real (spec §4.4): used by the OK button ONLY —
+    /// an explicit decision, not a hide-to-tray. The flag is what `logic`
+    /// reads — the close request lands on the next pass, and with it set the
+    /// request is not cancelled, so eframe shuts down (the same exit path as
+    /// the tray `Exit`, §4.5). Cancel and the X button hide to the tray
+    /// instead ([`SettingsApp::hide_settings_to_tray`]).
     pub(crate) fn request_window_exit(&mut self, ctx: &egui::Context) {
         self.close_for_exit = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+    }
+
+    /// Hide the settings CHILD viewport to the tray (spec v3 §4.5):
+    /// `Visible(false)` on a viewport that STAYS registered — hidden ≠
+    /// destroyed, so the next tray show re-shows the very same window.
+    /// Clears the shown flag and requests a repaint. Reached by the child's
+    /// X button and the «Cancel» button (§4.4); the process stays resident.
+    fn hide_settings_to_tray(&mut self, ctx: &egui::Context, settings: egui::ViewportId) {
+        self.settings_shown = false;
+        ctx.send_viewport_cmd_to(settings, egui::ViewportCommand::Visible(false));
         ctx.request_repaint();
     }
 
@@ -1133,7 +1147,7 @@ impl eframe::App for SettingsApp {
                 SettingsAction::Cancel => {
                     self.draft = chrome::cancel_draft(&self.draft, &self.applied);
                     self.cancel_active_capture();
-                    self.request_window_exit(ctx);
+                    self.hide_settings_to_tray(ctx, settings);
                 }
                 SettingsAction::Browse => self.browse_save_path(),
                 SettingsAction::CheckNow => self.check_now_requested = true,
@@ -1174,12 +1188,10 @@ impl eframe::App for SettingsApp {
         // and a tray show would have to build a new window), and discard the
         // draft like the root window's X did.
         if self.settings_close.swap(false, Ordering::Relaxed) {
-            self.settings_shown = false;
-            ctx.send_viewport_cmd_to(settings, egui::ViewportCommand::Visible(false));
             // The revert needs an owned copy: `draft` and `applied` are two
             // separate values again after this, not aliases of one.
             self.draft = self.applied.clone();
-            ctx.request_repaint();
+            self.hide_settings_to_tray(ctx, settings);
         }
 
         // First-run reveal (§4.5): the child is shown once it has PAINTED, never
@@ -1633,7 +1645,7 @@ impl eframe::App for SettingsApp {
             } else {
                 match chrome::close_decision(self.exit_requested, self.close_for_exit) {
                     chrome::CloseAction::Exit => {
-                        // Tray `Exit` or an OK/Cancel button: no CancelClose this
+                        // Tray `Exit` or the OK button: no CancelClose this
                         // pass → eframe shuts down, `run_native` returns, the
                         // process exits 0.
                         tracing::info!(

@@ -41,9 +41,11 @@
 //! without a tray.
 //! While the GUI runs, `gui::SettingsApp::logic` maps tray actions (left click/Settings →
 //! re-show the hidden window; Take screenshot → full-screen capture; Exit →
-//! real shutdown, the only exit path). If the GUI cannot open, the main
-//! thread parks on an idle sleep tick that still polls the tray: Exit sets
-//! the shutdown flag and the park loop returns (exit 0); a GUI-failure
+//! real shutdown). Process exit also happens via the settings OK button; the
+//! settings X and Cancel buttons hide the window to the tray (spec §4.5). If
+//! the GUI cannot open, the main thread parks on an idle sleep tick that still
+//! polls the tray: Exit sets the shutdown flag and the park loop returns
+//! (exit 0); a GUI-failure
 //! fallback keeps the process resident rather than exiting (spec §5). The
 //! single-instance guard (Stage 11, spec §1) is taken right after the config
 //! load and held for the whole resident lifetime, so a second `virshot` on the

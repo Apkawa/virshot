@@ -106,9 +106,11 @@ fn close_decision_plain_window_close_hides_to_tray() {
 }
 
 #[test]
-fn close_decision_ok_or_cancel_button_closes_for_real() {
-    // OK/Cancel are explicit decisions: the close request must not be
-    // swallowed by the hide-to-tray branch (§4.4).
+fn close_decision_ok_button_closes_for_real() {
+    // The OK button sets the exit flag, so its close request closes for real
+    // and is not swallowed by the hide-to-tray branch (§4.4). The Cancel
+    // button no longer routes here — it hides the settings window to the
+    // tray instead.
     assert_eq!(close_decision(false, true), CloseAction::Exit);
 }
 

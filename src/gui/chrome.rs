@@ -59,8 +59,9 @@ pub(crate) enum CloseAction {
 }
 
 /// Pure close decision (spec §4.4 + §4.5): the tray `Exit` action and the
-/// OK/Cancel buttons are explicit exits, so their close request is not
-/// cancelled. A plain window close (the X button, no exit flag) hides the
+/// OK button are explicit exits, so their close request is not cancelled
+/// (Cancel hides the settings window to the tray instead and never sets the
+/// button flag). A plain window close (the X button, no exit flag) hides the
 /// window to the tray — exit is tray-menu-only.
 pub(crate) fn close_decision(exit_requested: bool, closed_by_button: bool) -> CloseAction {
     if exit_requested || closed_by_button {

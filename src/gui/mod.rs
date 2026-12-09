@@ -3,9 +3,10 @@
 //! a bottom row of `Apply | OK | Cancel` right-aligned at the very bottom
 //! (§4.4): Apply saves the draft (`crate::config::save` + live hotkey
 //! re-registration via `crate::hotkeys::HotkeysController`) and keeps the window open,
-//! OK saves then closes for real, Cancel discards the draft and closes — a
-//! discard never saves or publishes. Apply/OK also stay disabled while the
-//! draft has duplicate triggers (§4.4, Stage 3): `crate::config::save` validates
+//! OK saves then closes for real; Cancel discards the draft and hides the window
+//! to the tray like the X button — a discard never saves or publishes. Apply/OK
+//! also stay disabled while the draft has duplicate triggers (§4.4, Stage 3):
+//! `crate::config::save` validates
 //! nothing, so [`binding::duplicate_bindings`] rejects a repeated combo or
 //! pad in the GUI before save, the colliding controls carry a Warning icon
 //! bound to the control they describe (§4.4, Stage 10: keyboard warnings sit

@@ -880,3 +880,163 @@ fn settings_child_close_hides_to_tray_and_reverts_draft() {
         commands_for(&reshown, egui::ViewportId::ROOT)
     );
 }
+
+/// The «Отмена» (Cancel) button (§4.4) must land EXACTLY like the CHILD X
+/// close (§4.5, HideToTray): the press is recorded by `SettingsUi::paint`
+/// into `SettingsUi.actions`, and the next root `logic` pass acts on it —
+/// hide the settings CHILD (`Visible(false)`, hidden ≠ destroyed), revert
+/// the dirty draft to `applied`, cancel any active capture, clear
+/// `settings_shown`, and keep the PROCESS resident in the tray. The OLD
+/// behavior — exiting the whole process via `request_window_exit` — is the
+/// bug this test pins: no `ViewportCommand::Close` may reach ANY viewport
+/// and `close_for_exit`/`exit_requested` must stay `false`, so the app stays
+/// alive and a later tray show re-opens the SAME window. RED until the
+/// Cancel arm stops calling `request_window_exit` and hides to the tray
+/// instead. Harness shape mirrors the X-path test above
+/// (`settings_child_close_hides_to_tray_and_reverts_draft`), action record
+/// included.
+#[test]
+fn settings_cancel_hides_to_tray_and_reverts_draft() {
+    let _guard = locale_guard();
+    rust_i18n::set_locale("en");
+    let ctx = egui::Context::default();
+    ctx.set_embed_viewports(false);
+    let settings = settings_child_id();
+    let mut app = test_app(true);
+    let input = raw_root_hidden();
+
+    // The revert is only observable against a DIRTY draft: with a clean draft
+    // `draft == applied` would pass even if Cancel discarded nothing.
+    app.draft.controls.window.key = "F9".to_owned();
+    assert_ne!(
+        app.draft, app.applied,
+        "the draft must be dirty before Cancel for the revert to be observable"
+    );
+
+    // A shown window is what carries the Cancel button: open the child
+    // through the tray, exactly like the X-path test above.
+    let callback = settings_callback(&ctx, &mut app, settings);
+    child_pass(&ctx, settings, &raw_with_child_window(settings), &callback);
+    app.show_from_tray(&ctx);
+    let shown = logic_pass(&ctx, &mut app, &input);
+    assert_eq!(
+        visibility_commands(&commands_for(&shown, settings)),
+        vec![egui::ViewportCommand::Visible(true)],
+        "the tray show must show the settings child before this test cancels \
+         it, got {:?}",
+        commands_for(&shown, settings)
+    );
+
+    // The Cancel press, recorded the way the CHILD paint records it:
+    // `SettingsUi::paint` pushes `SettingsAction::Cancel` into the shared
+    // snapshot's `actions` (app.rs:455-457), and the NEXT root `logic` pass
+    // adopts the record (`std::mem::take`) and dispatches it — the same
+    // one-frame ordering as every other settings action. Driving a real
+    // button click through kittest pointer events would be fragile; pushing
+    // the record directly IS the seam the paint writes.
+    app.settings_ui
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .actions
+        .push(SettingsAction::Cancel);
+
+    // The pass AFTER the record acts on it.
+    let cancelled = logic_pass(&ctx, &mut app, &input);
+
+    // RESIDENCY FIRST — the distinctive half of the new behavior. The old
+    // Cancel arm calls `request_window_exit`, which sends `Close` to the
+    // ROOT and arms `close_for_exit`; neither may happen. The root command
+    // list printed by the failure shows the `Close` the old code sends.
+    let root = commands_for(&cancelled, egui::ViewportId::ROOT);
+    assert!(
+        !root.contains(&egui::ViewportCommand::Close),
+        "Cancel must NOT close ANY viewport — the process stays resident in \
+         the tray (the old behavior exits via request_window_exit), got {root:?}",
+    );
+    assert!(
+        !app.close_for_exit,
+        "Cancel must NOT arm the exit path — `close_for_exit` is the flag \
+         that lets the next close request shut the process down (OK's job, \
+         §4.4), got close_for_exit = {}",
+        app.close_for_exit
+    );
+    assert!(
+        !app.exit_requested,
+        "Cancel must not request an exit — exit is tray-menu-only (§4.5), \
+         got exit_requested = {}",
+        app.exit_requested
+    );
+
+    // THE HIDE — Cancel must land exactly like the X button's next-pass
+    // branch: `Visible(false)` to the CHILD, never `Visible(true)`, never
+    // `Close` — hidden ≠ destroyed.
+    assert_eq!(
+        visibility_commands(&commands_for(&cancelled, settings)),
+        vec![egui::ViewportCommand::Visible(false)],
+        "Cancel must hide the settings CHILD with Visible(false) exactly once \
+         (hide-to-tray like the X button), got {:?}",
+        commands_for(&cancelled, settings)
+    );
+    assert!(
+        !commands_for(&cancelled, settings).contains(&egui::ViewportCommand::Close),
+        "Cancel must NOT destroy the child viewport — it stays registered so \
+         a later tray show re-shows the same window, got {:?}",
+        commands_for(&cancelled, settings)
+    );
+    // The ROOT keeps only its routine per-pass startup suppression, exactly
+    // as the X-path test tolerates — plus no close-family command at all.
+    assert_eq!(
+        visibility_commands(&root),
+        vec![egui::ViewportCommand::Visible(false)],
+        "the ROOT keeps only its startup suppression, got {root:?}",
+    );
+    assert!(
+        !root.contains(&egui::ViewportCommand::CancelClose),
+        "the root-era HideToTray branch must NOT fire — no ROOT close event \
+         exists under spec v3 (undecorated, hidden root), got {root:?}",
+    );
+
+    // THE REVERT + STATE — the dirty draft goes back to `applied`, the shown
+    // flag clears, and the child's close record (untouched by Cancel) stays
+    // consumed.
+    assert_eq!(
+        app.draft, app.applied,
+        "Cancel must discard the dirty draft back to the applied settings"
+    );
+    assert!(
+        !app.settings_shown,
+        "Cancel must clear the shown flag, so the next tray show re-shows"
+    );
+
+    // Hidden ≠ destroyed: the child is STILL a registered Deferred viewport
+    // (`settings_callback` expects it), and a hidden startup-plus-Cancel
+    // never re-shows it on later passes.
+    settings_callback(&ctx, &mut app, settings);
+    let after = logic_pass(&ctx, &mut app, &input);
+    assert_eq!(
+        visibility_commands(&commands_for(&after, settings)),
+        Vec::new(),
+        "after Cancel, later passes must not re-send any visibility command \
+         to the child, got {:?}",
+        commands_for(&after, settings)
+    );
+    assert_eq!(
+        app.draft, app.applied,
+        "the reverted draft must stay applied on the passes after Cancel"
+    );
+    // A tray show after Cancel re-shows the SAME window (`Visible(true)`).
+    app.show_from_tray(&ctx);
+    let reshown = logic_pass(&ctx, &mut app, &input);
+    assert_eq!(
+        visibility_commands(&commands_for(&reshown, settings)),
+        vec![egui::ViewportCommand::Visible(true)],
+        "a tray show after Cancel must re-show the hidden child, got {:?}",
+        commands_for(&reshown, settings)
+    );
+    assert!(
+        !commands_for(&reshown, egui::ViewportId::ROOT)
+            .contains(&egui::ViewportCommand::Visible(true)),
+        "the re-show must not make the ROOT visible, got {:?}",
+        commands_for(&reshown, egui::ViewportId::ROOT)
+    );
+}

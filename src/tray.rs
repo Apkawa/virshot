@@ -45,7 +45,9 @@ pub(crate) enum TrayAction {
     /// `About` menu item — build-metadata window (spec §4.5, task
     /// 2026-11-10_about-dialog).
     About,
-    /// `Exit` menu item — the only exit path (spec §4.5).
+    /// `Exit` menu item — the process exits via this item or the settings OK
+    /// button; the settings X button and Cancel button hide the window to the
+    /// tray instead (spec §4.5).
     Exit,
 }
 
