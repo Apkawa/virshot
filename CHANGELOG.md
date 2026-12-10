@@ -1,3 +1,14 @@
+## [0.1.13] - 2026-12-10
+
+### 🚀 Features
+
+- *(tray)* Add "open screenshots folder" menu item
+- *(capture)* Save webp with lossy encoding driven by webp_quality
+
+### 🐛 Bug Fixes
+
+- *(gui)* Recover toast overlays after monitor topology change
+- *(gui)* Settings cancel button hides to tray instead of exiting
 ## [0.1.12] - 2026-11-16
 
 ### 🚀 Features
@@ -7,73 +18,34 @@
 ### ⚙️ Miscellaneous Tasks
 
 - Speed up workflow with git-cliff binary and rust-cache
+- *(release)* V0.1.12
 ## [0.1.11] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Merge release to one ci file
-- *(release)* V0.1.11
-## [0.1.10] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf  v8
-- *(release)* V0.1.10
-## [0.1.9] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf  v7
-- *(release)* V0.1.9
-## [0.1.8] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf  v6
-- *(release)* V0.1.8
-## [0.1.7] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf  v5
-- *(release)* V0.1.7
-## [0.1.6] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf typo v4
-- *(release)* V0.1.6
-## [0.1.5] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf v4
-- *(release)* V0.1.5
-## [0.1.4] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf v3
-- *(release)* V0.1.4
-## [0.1.3] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf v2
-- *(release)* V0.1.3
-## [0.1.2] - 2026-11-13
-
-### ⚙️ Miscellaneous Tasks
-
-- Try fix release wf
-- *(release)* V0.1.2
-## [0.1.1] - 2026-11-13
 
 ### ⚙️ Miscellaneous Tasks
 
 - Change release message
 - Fix ci wf tags
 - *(release)* V0.1.1
+- Try fix release wf
+- *(release)* V0.1.2
+- Try fix release wf v2
+- *(release)* V0.1.3
+- Try fix release wf v3
+- *(release)* V0.1.4
+- Try fix release wf v4
+- *(release)* V0.1.5
+- Try fix release wf typo v4
+- *(release)* V0.1.6
+- Try fix release wf  v5
+- *(release)* V0.1.7
+- Try fix release wf  v6
+- *(release)* V0.1.8
+- Try fix release wf  v7
+- *(release)* V0.1.9
+- Try fix release wf  v8
+- *(release)* V0.1.10
+- Merge release to one ci file
+- *(release)* V0.1.11
 ## [0.1.0] - 2026-11-13
 
 ### 🚀 Features
